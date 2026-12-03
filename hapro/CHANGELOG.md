@@ -1,7 +1,12 @@
+## v1.7.6 27/11/2026
+### Fixed
+- Give priority to the newer v3 dashboards
+- Fixed an issue where ingress panels were not loading in the performance profile
 
 ## v1.7.5 27/11/2026
 ### Added
 - Update integration to v0.4.0
+
 ## v1.7.4 27/11/2026
 ### Added
 - Added support for debug path

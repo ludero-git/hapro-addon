@@ -176,15 +176,24 @@ export async function getConnectionModes(req: Request) {
 async function findEmsDashboard(): Promise<string | undefined> {
   await initWebsocketService();
   const dashboards = await sendSocket("lovelace/dashboards/list", {});
-  const supported = new Set(["ludero-ems-strategy", "ludero-ems-hub-strategy", "llm-virtual-grid-strategy"]);
+  const priority = ["ludero-ems-strategy", "ludero-ems-hub-strategy", "llm-virtual-grid-strategy"];
+  const matches = new Map<string, string>();
   for (const entry of dashboards) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(entry.url_path || "")) continue;
     try {
       const config = await sendSocket("lovelace/config", { url_path: entry.url_path });
-      if (supported.has(config.strategy?.type?.replace(/^custom:/, ""))) return "/" + entry.url_path;
+      const type = config.strategy?.type?.replace(/^custom:/, "");
+      if (type && priority.includes(type) && !matches.has(type)) {
+        matches.set(type, "/" + entry.url_path);
+        if (type === priority[0]) return "/" + entry.url_path;
+      }
     } catch {
       // One unavailable dashboard should not hide another.
     }
+  }
+  for (const type of priority) {
+    const path = matches.get(type);
+    if (path) return path;
   }
 }
 

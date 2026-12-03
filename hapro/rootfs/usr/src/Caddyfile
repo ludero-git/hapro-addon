@@ -29,6 +29,11 @@
 
   @ha_domain host {$HA_SUBDOMAIN}.ludero.nl
   handle @ha_domain {
+    @ingress path /api/hassio_ingress/*
+    handle @ingress {
+      reverse_proxy 127.0.0.1:{$HA_PORT}
+    }
+
     reverse_proxy 127.0.0.1:9123 127.0.0.1:{$HA_PORT} {
       lb_policy first
       health_uri /
