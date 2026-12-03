@@ -1,3 +1,7 @@
+## v1.7.7 03/12/2026
+### Added
+- Added support for ems status
+
 ## v1.7.6 27/11/2026
 ### Fixed
 - Give priority to the newer v3 dashboards

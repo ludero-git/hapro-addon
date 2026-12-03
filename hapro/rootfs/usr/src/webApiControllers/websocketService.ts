@@ -4,7 +4,7 @@ const SEND_TIMEOUT_MS = 30_000;
 
 let socket: WebSocket | null = null;
 let messageId = 1;
-const pendingMessages = new Map<number, { resolve: (result: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+const pendingMessages = new Map<number, { resolve: (result: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout>; quiet: boolean }>();
 const eventSubscriptions = new Map<string, Set<(data: any) => void>>();
 const connectListeners = new Set<() => void>();
 let initPromise: Promise<void> | null = null;
@@ -42,12 +42,12 @@ async function initWebsocketService(): Promise<void> {
         if (pending) {
           clearTimeout(pending.timer);
           pendingMessages.delete(data.id);
-          console.debug("WebSocket result for id:", data.id, data);
+          if (!pending.quiet) console.debug("WebSocket result for id:", data.id, data);
           if (data.success) {
             pending.resolve(data.result);
           } else {
             const errorMessage = typeof data.error === "string" ? data.error : data.error?.message ?? "Command failed";
-            pending.reject(new Error(errorMessage));
+            pending.reject(Object.assign(new Error(errorMessage), { code: data.error?.code }));
           }
         }
       } else if (data.type === "event") {
@@ -78,22 +78,32 @@ async function initWebsocketService(): Promise<void> {
   return initPromise;
 }
 
-async function sendSocket(type: string, props: Record<string, any>): Promise<any> {
+async function sendSocket(
+  type: string,
+  props: Record<string, any>,
+  { timeoutMs = SEND_TIMEOUT_MS, quiet = false } = {},
+): Promise<any> {
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     throw new Error(`WebSocket is not open. Cannot send message: ${JSON.stringify({ type, ...props })}`);
   }
 
   const id = messageId++;
   const message = { id, type, ...props };
-  console.debug("Sending WebSocket message:", message);
+  if (!quiet) console.debug("Sending WebSocket message:", message);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (pendingMessages.delete(id)) {
-        reject(new Error(`WebSocket request timed out after ${SEND_TIMEOUT_MS}ms: ${JSON.stringify({ type, ...props })}`));
+        reject(new Error(`WebSocket request timed out after ${timeoutMs}ms: ${type}`));
       }
-    }, SEND_TIMEOUT_MS);
-    pendingMessages.set(id, { resolve, reject, timer });
-    socket!.send(JSON.stringify(message));
+    }, timeoutMs);
+    pendingMessages.set(id, { resolve, reject, timer, quiet });
+    try {
+      socket!.send(JSON.stringify(message));
+    } catch (error) {
+      clearTimeout(timer);
+      pendingMessages.delete(id);
+      reject(error);
+    }
   });
 }
 

@@ -4,6 +4,7 @@ import * as backupController from "./webApiControllers/backupController";
 import * as updateController from "./webApiControllers/updateController";
 import * as statisticController from "./webApiControllers/statisticController";
 import * as infoController from "./webApiControllers/infoController";
+import { getEmsStatus } from "./webApiControllers/emsStatusController";
 import * as fileController from "./webApiControllers/fileController";
 import * as maintenanceController from "./webApiControllers/maintenanceController";
 import * as inventoryController from "./webApiControllers/inventoryController";
@@ -27,6 +28,8 @@ const DEBUG = Bun.env.DEBUG === "*" || Bun.env.BUN_DEBUG === "1";
 const PATHS = {
   DEFAULT: "/",
   INFO: "/info",
+  EMS_STATUS: "/ems-status",
+  EMS_STATUS_REFRESH: "/ems-status/refresh",
   IP: "/ip",
   USERS: "/users",
   INVENTORY: "/inventory",
@@ -87,6 +90,10 @@ const server = serve({
           return await infoController.ping();
         case matchPath(PATHS.INFO, req):
           return await infoController.getInfo();
+        case matchPath(PATHS.EMS_STATUS, req):
+          return await getEmsStatus();
+        case matchPath(PATHS.EMS_STATUS_REFRESH, req, "POST"):
+          return await getEmsStatus(true);
         case matchPath(PATHS.IP, req):
           return await infoController.getIp();
         case matchPath("/connection-modes", req, "POST"):
