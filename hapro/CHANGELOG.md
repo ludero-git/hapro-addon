@@ -1,3 +1,8 @@
+## v1.7.8 04/12/2026
+### Fixed
+- Fixed check for updates endpoint to support new marketplace api with fallback to older hacs api
+- Fixed check for updates to use new /store/reload endpoint with fallback to ulder /addons/reload
+
 ## v1.7.7 03/12/2026
 ### Added
 - Added support for ems status

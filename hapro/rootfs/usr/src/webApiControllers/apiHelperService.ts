@@ -6,19 +6,8 @@ async function doSupervisorRequest(
   body: object | undefined = undefined,
 ) {
   try {
-    const response = await fetch(`http://supervisor${path}`, {
-      method: method,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${Bun.env.SUPERVISOR_TOKEN}`,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const responseText = await response.text();
-    console.debug(
-      `Supervisor API request to ${path} responded with status ${response.status} and content-type ${response.headers.get("content-type")} and body: ${responseText}`,
-    );
-    return JSON.parse(responseText);
+    const { text } = await fetchSupervisorResponse(path, method, body);
+    return JSON.parse(text);
   } catch (error) {
     console.error(
       `Error during Supervisor API request to ${path}:`,
@@ -26,6 +15,22 @@ async function doSupervisorRequest(
     );
     throw error;
   }
+}
+
+async function fetchSupervisorResponse(path: string, method: string, body?: object) {
+  const response = await fetch(`http://supervisor${path}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${Bun.env.SUPERVISOR_TOKEN}`,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  console.debug(
+    `Supervisor API request to ${path} responded with status ${response.status} and content-type ${response.headers.get("content-type")} and body: ${text}`,
+  );
+  return { status: response.status, ok: response.ok, text };
 }
 
 async function doHaInternalApiRequest(
@@ -201,6 +206,7 @@ function jsonResponse(statusCode: number, data: unknown, message?: string): Resp
 
 export {
   doSupervisorRequest,
+  fetchSupervisorResponse,
   doHaInternalApiRequest,
   isSystemMonitorEnabled,
   getSMStatistics,

@@ -17,18 +17,18 @@ async function getUpdates() {
   try {
     const template = `
   {% set entities = states.update | selectattr('state', 'equalto', 'on') | list %}
-  {% set skippedentities = states.update | selectattr('attributes.skipped_version', 'ne', None) | selectattr('state', 'equalto', 'off') | list %}
+  {% set skippedentities = states.update | selectattr('state', 'equalto', 'off') | selectattr('attributes.skipped_version', 'defined') | rejectattr('attributes.skipped_version', 'none') | list %}
   {% set entities = entities + skippedentities %}
   [
   {% for entity in entities %}
   {
-  "version_current": "{{ entity.attributes.installed_version }}",
-  "version_latest": "{{ entity.attributes.latest_version }}",
-  "name": "{{ entity.attributes.friendly_name | replace(' Update', '') }}",
-  "identifier": "{{ entity.entity_id | replace('update.', '') }}",
-  "icon": "{{ entity.attributes.entity_picture }}",
-  "update_running": {{ entity.attributes.in_progress | lower }},
-  "skipped": {{ entity.attributes.skipped_version is not none | lower }}
+  "version_current": {{ entity.attributes.installed_version | default('') | string | to_json }},
+  "version_latest": {{ entity.attributes.latest_version | default('') | string | to_json }},
+  "name": {{ entity.name | replace(' Update', '') | to_json }},
+  "identifier": {{ entity.entity_id | replace('update.', '') | to_json }},
+  "icon": {{ entity.attributes.entity_picture | default('') | string | to_json }},
+  "update_running": {{ (true if entity.attributes.in_progress | default(false) else false) | to_json }},
+  "skipped": {{ (entity.attributes.skipped_version | default(none) is not none) | to_json }}
   }{% if not loop.last %},{% endif %}
   {% endfor %}
   ]
@@ -86,16 +86,22 @@ async function reloadUpdates() {
 
   updateRefreshPromise = (async () => {
     try {
-      const [supervisorResult, appsResult, hacsResult] = await Promise.all([
-        helpers.doSupervisorRequest("/reload_updates", "POST"),
-        helpers.doSupervisorRequest("/addons/reload", "POST"),
-        reloadHacsUpdates(),
+      const [system, community] = await Promise.allSettled([
+        reloadSupervisorUpdates(),
+        reloadCommunityUpdates(),
       ]);
+      if (system.status === "rejected" || community.status === "rejected") {
+        const errors = [system, community]
+          .filter((result) => result.status === "rejected")
+          .map((result) => result.reason instanceof Error ? result.reason.message : String(result.reason));
+        throw new Error(errors.join("; "));
+      }
       updateRefreshStatus = {
         state: "completed",
         started_at: updateRefreshStatus.started_at,
         finished_at: new Date().toISOString(),
-        result: { supervisor: supervisorResult, apps: appsResult, hacs: hacsResult },
+        // Keep the existing status field for clients on both community APIs.
+        result: { ...system.value, hacs: community.value },
       };
     } catch (error) {
       console.error("Error reloading updates:", error);
@@ -116,55 +122,80 @@ async function reloadUpdates() {
   );
 }
 
+async function reloadSupervisorUpdates() {
+  const supervisor = await checkSupervisorUpdates("/reload_updates", true);
+  if (!supervisor) {
+    // Older Supervisor versions use one command to refresh both sources.
+    const combined = await checkSupervisorUpdates("/refresh_updates");
+    return { supervisor: combined, apps: combined };
+  }
+  const apps = await checkSupervisorUpdates("/store/reload", true)
+    ?? await checkSupervisorUpdates("/addons/reload");
+  return { supervisor, apps };
+}
+
+async function checkSupervisorUpdates(path: string, allowMissing = false) {
+  const { status, ok, text } = await helpers.fetchSupervisorResponse(path, "POST");
+  if (allowMissing && (status === 404 || status === 405)) {
+    return null;
+  }
+  let response: { result?: string; message?: string } | null;
+  try {
+    response = JSON.parse(text);
+  } catch {
+    throw new Error(`${path}: Invalid Supervisor response (HTTP ${status})`);
+  }
+  if (!ok || response?.result !== "ok") {
+    throw new Error(`${path}: ${response?.message ?? `Unexpected Supervisor response (HTTP ${status})`}`);
+  }
+  return response;
+}
+
 function getReloadUpdatesStatus() {
   return new Response(
     JSON.stringify({ StatusCode: 200, data: updateRefreshStatus }),
   );
 }
 
-async function reloadHacsUpdates() {
-  try {
-    await initWebsocketService();
-    const repositories = await sendSocket("hacs/repositories/list", {});
-    const installedRepositories = Array.isArray(repositories)
-      ? repositories.filter((repository) => repository?.installed)
-      : [];
-    const results = await Promise.all(
-      installedRepositories.map(async (repository) => {
-        const repositoryId = String(repository.id ?? repository.full_name ?? "");
-        if (!repositoryId) return null;
+async function reloadCommunityUpdates() {
+  await initWebsocketService();
+  for (const provider of ["marketplace", "hacs"]) {
+    let repositories;
+    try {
+      repositories = await sendSocket(`${provider}/repositories/list`, {}, { quiet: true });
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (code === "unknown_command") continue;
+      if (provider === "marketplace" && code === "not_loaded") break;
+      throw error;
+    }
 
+    if (!Array.isArray(repositories)) {
+      throw new Error(`Unexpected ${provider} repositories response`);
+    }
+    const installed = repositories.filter((repository) => repository?.installed);
+    const failed: { repository: string; error: string }[] = [];
+    const batchSize = 4;
+    for (let offset = 0; offset < installed.length; offset += batchSize) {
+      const results = await Promise.all(installed.slice(offset, offset + batchSize).map(async (repository) => {
+        const repositoryId = String(repository.id ?? repository.full_name ?? "");
         try {
-          await sendSocket("hacs/repository/refresh", { repository: repositoryId });
+          if (!repositoryId) throw new Error("Missing repository ID");
+          await sendSocket(`${provider}/repository/refresh`, { repository: repositoryId });
           return null;
         } catch (error) {
           return {
-            repository: repository.full_name ?? repositoryId,
+            repository: repository.full_name ?? (repositoryId || "unknown"),
             error: error instanceof Error ? error.message : String(error),
           };
         }
-      }),
-    );
-    const failed = results.filter(
-      (result): result is { repository: string; error: string } => result !== null,
-    );
-
-    return {
-      available: true,
-      checked: installedRepositories.length,
-      failed,
-    };
-  } catch (error) {
-    console.info(
-      "HACS is unavailable; skipping HACS update refresh:",
-      error instanceof Error ? error.message : error,
-    );
-    return {
-      available: false,
-      checked: 0,
-      failed: [],
-    };
+      }));
+      failed.push(...results.filter((result) => result !== null));
+    }
+    if (failed.length) console.warn(`${provider} update refresh failures:`, failed);
+    return { available: true, provider, checked: installed.length, failed };
   }
+  return { available: false, checked: 0, failed: [] };
 }
 
 async function getIconOfUpdate(updateIdentifier) {
