@@ -1,12 +1,12 @@
 #!/usr/bin/with-contenv bashio
-bashio::log.info "SETUP-INTEGRATION: Starting Integration Setup"
+bashio::log.info "SETUP-INTEGRATION: Starting frontend asset setup and backup recovery"
 
 # Load request helper functions
 source /usr/src/request.sh
 
-INTEGRATION_SOURCE="/opt/ludero_integration/custom_components/ludero_virtual_grid"
 HA_CUSTOM_COMPONENTS="/homeassistant/custom_components"
 INTEGRATION_DEST="$HA_CUSTOM_COMPONENTS/ludero_virtual_grid"
+INTEGRATION_BACKUP="$HA_CUSTOM_COMPONENTS/.ludero_virtual_grid.bak"
 LUDERO_FRONTEND_SCRIPT_SOURCE="/usr/src/config/ludero-invalid-config-strategy.js"
 LUDERO_FRONTEND_SCRIPT_DEST="/homeassistant/www/ludero-invalid-config-strategy.js"
 LUDERO_FRONTEND_SCRIPT_BASE_URL="/local/ludero-invalid-config-strategy.js"
@@ -57,40 +57,13 @@ EOF
     fi
 fi
 
-if [ ! -d "$INTEGRATION_SOURCE" ] || [ ! -f "$INTEGRATION_SOURCE/manifest.json" ]; then
-    bashio::log.warning "SETUP-INTEGRATION: Integration source files or manifest.json not found at $INTEGRATION_SOURCE."
-    if [ "$FRONTEND_CHANGED" -eq 1 ]; then
-        request_home_assistant_restart "the Ludero frontend strategy asset update"
-    fi
-    exit 0
+# Recover from an interrupted central Virtual Grid update if needed,
+# but never overwrite or remove an existing installation on add-on start/update.
+if [ ! -d "$INTEGRATION_DEST" ] && [ -d "$INTEGRATION_BACKUP" ]; then
+    bashio::log.warning "SETUP-INTEGRATION: Restoring Ludero Virtual Grid from interrupted update backup..."
+    mv "$INTEGRATION_BACKUP" "$INTEGRATION_DEST"
 fi
 
-SOURCE_VERSION=$(sed -n 's/.*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$INTEGRATION_SOURCE/manifest.json" | head -n 1)
-DEST_VERSION=""
-
-if [ -f "$INTEGRATION_DEST/manifest.json" ]; then
-    DEST_VERSION=$(sed -n 's/.*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$INTEGRATION_DEST/manifest.json" | head -n 1)
-fi
-
-if [ -n "$SOURCE_VERSION" ] && [ "$SOURCE_VERSION" = "$DEST_VERSION" ]; then
-    bashio::log.info "SETUP-INTEGRATION: Ludero Virtual Grid is already up to date ($SOURCE_VERSION)."
-    if [ "$FRONTEND_CHANGED" -eq 1 ]; then
-        request_home_assistant_restart "the Ludero frontend strategy asset update"
-    fi
-    exit 0
-fi
-mkdir -p "$HA_CUSTOM_COMPONENTS"
-
-if [ -d "$INTEGRATION_DEST" ]; then
-    bashio::log.info "SETUP-INTEGRATION: Found existing Ludero Virtual Grid installation. Removing it for clean update..."
-    rm -rf "$INTEGRATION_DEST"
-fi
-bashio::log.info "SETUP-INTEGRATION: Copying Ludero Virtual Grid integration to Home Assistant..."
-cp -R "$INTEGRATION_SOURCE" "$INTEGRATION_DEST"
-
-bashio::log.info "SETUP-INTEGRATION: Integration installed successfully!"
 if [ "$FRONTEND_CHANGED" -eq 1 ]; then
-    request_home_assistant_restart "the new Ludero integration version and frontend strategy asset"
-else
-    request_home_assistant_restart "the new Ludero integration version"
+    request_home_assistant_restart "the Ludero frontend strategy asset update"
 fi

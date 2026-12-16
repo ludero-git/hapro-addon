@@ -1,3 +1,10 @@
+## v1.8.0 15/12/2026
+### Added
+- Changed distribution mechanism to shrink git package by removing the integration.
+
+### Fixed
+- Fixed update icons not loading properly
+
 ## v1.7.8 04/12/2026
 ### Fixed
 - Fixed check for updates endpoint to support new marketplace api with fallback to older hacs api

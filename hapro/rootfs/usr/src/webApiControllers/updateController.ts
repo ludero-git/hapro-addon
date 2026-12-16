@@ -198,32 +198,108 @@ async function reloadCommunityUpdates() {
   return { available: false, checked: 0, failed: [] };
 }
 
+function inferImageContentType(url: string, headerValue: string | null): string | null {
+  const mime = headerValue?.split(";")[0]?.trim().toLowerCase();
+  if (mime && mime.startsWith("image/")) {
+    return mime;
+  }
+  const cleanUrl = url.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
+  if (cleanUrl.endsWith(".svg")) return "image/svg+xml";
+  if (cleanUrl.endsWith(".webp")) return "image/webp";
+  if (cleanUrl.endsWith(".jpg") || cleanUrl.endsWith(".jpeg")) return "image/jpeg";
+  if (cleanUrl.endsWith(".gif")) return "image/gif";
+  if (cleanUrl.endsWith(".ico")) return "image/x-icon";
+  if (cleanUrl.endsWith(".png")) return "image/png";
+  if (!mime || mime === "application/octet-stream") return "image/png";
+  return null;
+}
+
+async function fetchIconWithFallback(iconPath: string): Promise<Response | null> {
+  if (/^https?:\/\//i.test(iconPath)) {
+    const res = await fetch(iconPath, { signal: AbortSignal.timeout(10_000) });
+    return res.ok ? res : null;
+  }
+
+  const normalizedPath = iconPath.startsWith("/") ? iconPath : `/${iconPath}`;
+  const headers: Record<string, string> = {};
+  if (Bun.env.SUPERVISOR_TOKEN) {
+    headers.Authorization = `Bearer ${Bun.env.SUPERVISOR_TOKEN}`;
+  }
+
+  const candidates = [
+    `http://supervisor/core${normalizedPath}`,
+    `http://localhost:8123${normalizedPath}`,
+  ];
+
+  for (const candidateUrl of candidates) {
+    try {
+      const res = await fetch(candidateUrl, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) return res;
+    } catch {
+      // Try next candidate URL
+    }
+  }
+
+  return null;
+}
+
 async function getIconOfUpdate(updateIdentifier) {
   try {
+    const safeIdentifier = String(updateIdentifier ?? "").replace(/['"\\]/g, "").trim();
+    if (!safeIdentifier) {
+      return new Response(
+        JSON.stringify({ StatusCode: 404, Message: "Not Found" }),
+        { status: 404, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
     const template = `
-  {% set entity = states.update | selectattr('entity_id', 'search', 'update.${updateIdentifier}', ignorecase=True) | first %}
-  {{ entity.attributes.entity_picture }}
+  {% set target = 'update.${safeIdentifier}' %}
+  {% set exact = states.update | selectattr('entity_id', 'equalto', target) | list %}
+  {% set entity = (exact | first) if exact else (states.update | selectattr('entity_id', 'search', '^' ~ target ~ '$', ignorecase=True) | first | default(none)) %}
+  {{ entity.attributes.entity_picture | default('', true) if entity else '' }}
   `;
     const response = await helpers.doHaInternalApiRequest(`/template`, "POST", {
       template: template,
     });
-    if (typeof response !== "string")
+    const icon = typeof response === "string" ? response.trim() : "";
+    if (!icon || icon.toLowerCase() === "none" || icon.toLowerCase() === "null") {
       return new Response(
-        JSON.stringify({ StatusCode: 404, Message: "Not Found" })
+        JSON.stringify({ StatusCode: 404, Message: "Not Found" }),
+        { status: 404, headers: { "Content-Type": "application/json" } }
       );
-    var icon = response;
-    const baseUrl = "http://localhost:8123";
-    if (!icon.includes("https")) {
-      icon = `${baseUrl}${icon}`;
     }
-    const imageResponse = await fetch(icon);
-    if (!imageResponse.ok)
-      return new Response("Failed to fetch icon", { status: 500 });
 
-    const contentType =
-      imageResponse.headers.get("Content-Type") || "image/png";
+    const imageResponse = await fetchIconWithFallback(icon);
+    if (!imageResponse) {
+      return new Response(
+        JSON.stringify({ StatusCode: 404, Message: "Not Found" }),
+        { status: 404, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const contentType = inferImageContentType(
+      icon,
+      imageResponse.headers.get("Content-Type")
+    );
+    if (!contentType) {
+      return new Response(
+        JSON.stringify({ StatusCode: 404, Message: "Not Found" }),
+        { status: 404, headers: { "Content-Type": "application/json" } }
+      );
+    }
 
     const imageData = await imageResponse.arrayBuffer();
+    if (imageData.byteLength === 0) {
+      return new Response(
+        JSON.stringify({ StatusCode: 404, Message: "Not Found" }),
+        { status: 404, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
     return new Response(imageData, {
       status: 200,
       headers: {
@@ -234,7 +310,8 @@ async function getIconOfUpdate(updateIdentifier) {
   } catch (error) {
     console.error(error);
     return new Response(
-      JSON.stringify({ StatusCode: 500, Message: "Internal Server Error" })
+      JSON.stringify({ StatusCode: 500, Message: "Internal Server Error" }),
+      { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }
 }

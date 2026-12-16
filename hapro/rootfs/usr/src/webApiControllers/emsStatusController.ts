@@ -57,7 +57,7 @@ function name(value: unknown): string | null {
 function version(value: unknown, allowNumeric = false): string {
   const result = allowNumeric && typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? String(value) : name(value);
-  if (!result || (!/^v?\d+\.\d+\.\d+(?:[-+][0-9a-z.+-]+)?$/i.test(result) &&
+  if (!result || (!/^v?\d+\.\d+\.\d+(?:(?:[.-]?(?:dev|a|alpha|b|beta|rc)\d*)|(?:[-+][0-9a-z.+-]+))?$/i.test(result) &&
       !(allowNumeric && /^\d+$/.test(result)))) throw new Error("Version unavailable");
   return result;
 }
@@ -80,20 +80,36 @@ function modernSlug(value: string): string {
   return legacySlug(value.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
 }
 
-export function cacheEmsStatus<T>(collect: () => Promise<T>, now = Date.now): (refresh?: boolean) => Promise<T> {
+export type CachedEmsStatus<T> = ((refresh?: boolean) => Promise<T>) & {
+  invalidate: () => void;
+};
+
+export function cacheEmsStatus<T>(collect: () => Promise<T>, now = Date.now): CachedEmsStatus<T> {
   let cached: { value: T; expiresAt: number } | undefined;
   let pending: Promise<T> | undefined;
-  return (refresh = false) => {
-    if (refresh) cached = undefined;
+  let generation = 0;
+  const get = ((refresh = false) => {
+    if (refresh) {
+      cached = undefined;
+      generation++;
+    }
     if (cached && now() < cached.expiresAt) return Promise.resolve(cached.value);
+    const currentGeneration = generation;
     pending ??= Promise.resolve().then(collect).then((value) => {
-      cached = { value, expiresAt: now() + CACHE_MS };
+      if (generation === currentGeneration) {
+        cached = { value, expiresAt: now() + CACHE_MS };
+      }
       return value;
     }).finally(() => {
       pending = undefined;
     });
     return pending;
+  }) as CachedEmsStatus<T>;
+  get.invalidate = () => {
+    cached = undefined;
+    generation++;
   };
+  return get;
 }
 
 async function bounded<T>(request: Promise<T>, timeoutMs: number): Promise<T> {
@@ -150,8 +166,14 @@ export async function collectEmsStatus(sources: Sources) {
       return false as const;
     }
   });
-  const packages = check("fileVersion", async () =>
-    version((await readJson(join(sources.packagePath, "version.json"))).version, true));
+  const packages = check("fileVersion", async () => {
+    try {
+      return version((await readJson(join(sources.packagePath, "version.json"))).version, true);
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return null;
+      throw error;
+    }
+  });
   const runtime = check("entryStates", async () =>
     records(await request("config_entries/get", { domain: DOMAIN }))
       .filter((entry) => entry.domain == null || entry.domain === DOMAIN));
@@ -412,6 +434,10 @@ const snapshot = cacheEmsStatus(() => collectEmsStatus({
   now: Date.now,
   packagePath: Bun.env.HAPRO_CONFIG_FILES_PATH || "/homeassistant/hapro-files",
 }));
+
+export function invalidateEmsStatusCache(): void {
+  snapshot.invalidate();
+}
 
 export async function getEmsStatus(refresh = false): Promise<Response> {
   return Response.json({ StatusCode: 200, data: await snapshot(refresh) });

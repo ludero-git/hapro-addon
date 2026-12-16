@@ -5,6 +5,7 @@ import * as updateController from "./webApiControllers/updateController";
 import * as statisticController from "./webApiControllers/statisticController";
 import * as infoController from "./webApiControllers/infoController";
 import { getEmsStatus } from "./webApiControllers/emsStatusController";
+import { handleInstallVirtualGrid, recoverVirtualGridBackup } from "./webApiControllers/virtualGridController";
 import * as fileController from "./webApiControllers/fileController";
 import * as maintenanceController from "./webApiControllers/maintenanceController";
 import * as inventoryController from "./webApiControllers/inventoryController";
@@ -30,6 +31,7 @@ const PATHS = {
   INFO: "/info",
   EMS_STATUS: "/ems-status",
   EMS_STATUS_REFRESH: "/ems-status/refresh",
+  VIRTUAL_GRID_INSTALL: "/virtual-grid/install",
   IP: "/ip",
   USERS: "/users",
   INVENTORY: "/inventory",
@@ -94,6 +96,8 @@ const server = serve({
           return await getEmsStatus();
         case matchPath(PATHS.EMS_STATUS_REFRESH, req, "POST"):
           return await getEmsStatus(true);
+        case matchPath(PATHS.VIRTUAL_GRID_INSTALL, req, "POST"):
+          return await handleInstallVirtualGrid(req);
         case matchPath(PATHS.IP, req):
           return await infoController.getIp();
         case matchPath("/connection-modes", req, "POST"):
@@ -231,6 +235,9 @@ function extractPathParams(route: string, path: string) {
 }
 
 console.debug(`Listening on http://localhost:${PORT} ...`);
+recoverVirtualGridBackup().catch((err) => {
+  console.error("Failed to check Virtual Grid backup recovery on startup:", err);
+});
 
 // Defer HA-dependent features until env vars are ready (setup-addon writes them)
 async function waitForEnv() {
