@@ -15,6 +15,18 @@ let entries: CoreRegistration[] = [];
 let lastRead = 0;
 let reading: Promise<CoreRegistration[]> | undefined;
 
+function postLocalWebhook(webhookId: string, body: EventEnvelope) {
+  const haPort = Bun.env.HA_PORT || "8123";
+  return fetch(`http://127.0.0.1:${haPort}/api/webhook/${webhookId}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+}
+
 function requestCore(path: string, method: "GET" | "POST", body?: EventEnvelope) {
   return fetch(`http://supervisor/core/api${path}`, {
     method,
@@ -122,7 +134,7 @@ export async function forwardGreenFluxEvent(req: Request): Promise<Response> {
       && Bun.CryptoHasher.hash("sha256", item.webhook_id, "hex") === payload.generation);
     if (!entry) return Response.json({ delivered: false }, { status: 409 });
 
-    const response = await requestCore(`/webhook/${entry.webhook_id}`, "POST", payload.event);
+    const response = await postLocalWebhook(entry.webhook_id, payload.event);
     const result = response.ok ? await response.json().catch(() => null) as { accepted?: boolean } | null : null;
     const delivered = result?.accepted === true;
     if (!delivered) lastRead = 0;

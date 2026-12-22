@@ -1,3 +1,7 @@
+## v1.8.3 23/12/2026
+### Fixed
+- Bypass local supervisor shenanigans on webhooks
+
 ## v1.8.2 22/12/2026
 ### Fixed
 - Improved greenflux yaml detection by reducing false positives
