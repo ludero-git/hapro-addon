@@ -1,3 +1,7 @@
+## v1.8.1 22/12/2026
+### Added
+- Greenflux webhook mechanism 
+
 ## v1.8.0 15/12/2026
 ### Added
 - Changed distribution mechanism to shrink git package by removing the integration.

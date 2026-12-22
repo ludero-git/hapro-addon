@@ -9,6 +9,7 @@ import { handleInstallVirtualGrid, recoverVirtualGridBackup } from "./webApiCont
 import * as fileController from "./webApiControllers/fileController";
 import * as maintenanceController from "./webApiControllers/maintenanceController";
 import * as inventoryController from "./webApiControllers/inventoryController";
+import { forwardGreenFluxEvent, getGreenFluxRegistry, getGreenFluxYamlInventory, initGreenFluxService } from "./webApiControllers/greenFluxController";
 import { handleMcp } from "./webApiControllers/mcpController";
 import { watchNotifications } from "./webApiControllers/watchInput";
 import * as supportController from "./webApiControllers/supportController";
@@ -86,6 +87,17 @@ const server = serve({
       if (path === PATHS.SSH) {
         if (server.upgrade(req, { data: { url: req.url } })) return undefined;
         return new Response("WebSocket upgrade required", { status: 426 });
+      }
+      if (["/greenflux/registry", "/greenflux/webhook", "/greenflux/yaml-inventory"].includes(path)) {
+        const peer = server.requestIP(req)?.address || "";
+        if (req.headers.get("host") !== "hapro-api"
+          || !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer)) {
+          return new Response(null, { status: 403 });
+        }
+        if (path === "/greenflux/yaml-inventory" && req.method === "GET") return getGreenFluxYamlInventory();
+        if (path === "/greenflux/registry" && req.method === "GET") return getGreenFluxRegistry();
+        if (path === "/greenflux/webhook" && req.method === "POST") return forwardGreenFluxEvent(req);
+        return new Response(null, { status: 405 });
       }
       switch (true) {
         case matchPath(PATHS.DEFAULT, req):
@@ -249,6 +261,7 @@ async function waitForEnv() {
       watchBackupDirectory();
       watchNotifications();
       supportController.initSupportService();
+      initGreenFluxService();
       return;
     }
     console.warn("Waiting for UUID and API URL to be set by setup-addon... retrying in 10s");
