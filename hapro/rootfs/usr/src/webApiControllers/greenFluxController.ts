@@ -134,6 +134,24 @@ export async function forwardGreenFluxEvent(req: Request): Promise<Response> {
 }
 
 
+function stripYamlComment(line: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
 /** Inventory references without returning configuration contents. */
 export async function getGreenFluxYamlInventory(): Promise<Response> {
   const paths: string[] = [];
@@ -141,6 +159,8 @@ export async function getGreenFluxYamlInventory(): Promise<Response> {
   let truncated = false;
   const glob = new Bun.Glob("**/*.{yaml,yml}");
   for await (const path of glob.scan({ cwd: "/homeassistant", followSymlinks: false })) {
+    const normalized = path.replaceAll("\\", "/");
+    if (normalized.startsWith("custom_components/") || normalized.startsWith(".")) continue;
     if (++inspected > 10000 || paths.length >= 1000) {
       truncated = true;
       break;
@@ -154,7 +174,9 @@ export async function getGreenFluxYamlInventory(): Promise<Response> {
         continue;
       }
       const content = await Bun.file(absolute).text();
-      if (/\bgreenflux\b|\bgreen_flux\b/i.test(content)) paths.push(path);
+      if (content.split(/\r?\n/).some((line) => /greenflux\.com/i.test(stripYamlComment(line)))) {
+        paths.push(path);
+      }
     } catch {
       truncated = true;
     }

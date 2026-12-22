@@ -1,3 +1,7 @@
+## v1.8.2 22/12/2026
+### Fixed
+- Improved greenflux yaml detection by reducing false positives
+
 ## v1.8.1 22/12/2026
 ### Added
 - Greenflux webhook mechanism 
